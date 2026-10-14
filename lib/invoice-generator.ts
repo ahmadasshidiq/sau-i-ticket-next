@@ -1,3 +1,5 @@
+import { readFile } from "fs/promises";
+import path from "path";
 import { prisma } from "@/lib/prisma";
 
 type PassengerRecord = {
@@ -81,6 +83,20 @@ type InvoiceGroupedRows = {
   rows: InvoicePreviewRow[];
   totalFare: string;
 };
+
+const assetCache = new Map<string, string>();
+
+async function loadImageAsDataUri(fileName: string) {
+  const cached = assetCache.get(fileName);
+  if (cached) return cached;
+
+  const filePath = path.join(process.cwd(), "public", "img", fileName);
+  const buffer = await readFile(filePath);
+  const dataUri = `data:image/png;base64,${buffer.toString("base64")}`;
+
+  assetCache.set(fileName, dataUri);
+  return dataUri;
+}
 
 function normalizeDateInput(value?: string) {
   if (!value) return undefined;
@@ -371,6 +387,13 @@ export async function buildInvoiceCsv(filters: InvoiceGeneratorFilters) {
 
 export async function buildInvoicePdfHtml(filters: InvoiceGeneratorFilters) {
   const preview = await buildInvoicePreview(filters);
+  const [logo, contactIcons, certifications, signature] = await Promise.all([
+    loadImageAsDataUri("logo-warna.png"),
+    loadImageAsDataUri("invoice-contact-icons.png"),
+    loadImageAsDataUri("invoice-certifications.png"),
+    loadImageAsDataUri("invoice-signatures.png"),
+  ]);
+
   const rowsMarkup =
     preview.rows.length > 0
       ? preview.rows
@@ -408,6 +431,14 @@ export async function buildInvoicePdfHtml(filters: InvoiceGeneratorFilters) {
     * { box-sizing: border-box; }
     body { margin: 0; font-family: Arial, Helvetica, sans-serif; color: #111827; background: #fff; }
     .sheet { width: 100%; }
+    .page-layout { width: 100%; border-collapse: collapse; }
+    .page-layout > thead { display: table-header-group; }
+    .page-layout > thead > tr > td, .page-layout > tbody > tr > td { border: none; padding: 0; }
+    .letterhead { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding-bottom: 10px; border-bottom: 2px solid #000; margin-bottom: 16px; }
+    .letterhead .lh-logo { height: 64px; width: auto; }
+    .letterhead .lh-right { display: flex; align-items: center; gap: 14px; }
+    .letterhead .lh-contact { height: 100px; width: auto; }
+    .letterhead .lh-cert { height: 100px; width: auto; }
     .header { display: grid; grid-template-columns: 1fr 1fr 1fr; align-items: start; gap: 16px; margin-bottom: 18px; }
     .billto { font-size: 12px; line-height: 1.55; }
     .billto strong { display: block; margin-bottom: 9px; }
@@ -416,9 +447,10 @@ export async function buildInvoicePdfHtml(filters: InvoiceGeneratorFilters) {
     .vessel-bar { display: grid; grid-template-columns: 220px 20px 1fr; width: 500px; margin: 14px 0 18px; background: #f3f4f6; }
     .vessel-bar div { padding: 5px 9px; font-size: 12px; font-weight: 700; }
     table { width: 100%; border-collapse: collapse; }
-    th, td { border: 1px solid #2d3748; padding: 7px 10px; font-size: 11px; }
-    th { background: #c7d7f2; text-align: center; font-size: 11px; }
-    td { vertical-align: top; }
+    .data-table th, .data-table td { border: 1px solid #2d3748; padding: 7px 10px; font-size: 11px; }
+    .data-table th { background: #c7d7f2; text-align: center; font-size: 11px; }
+    .data-table td { vertical-align: top; }
+    .data-table tr { page-break-inside: avoid; }
     td.right { text-align: right; white-space: nowrap; }
     td.center { text-align: center; }
     .total-row td { background: #c7d7f2; font-weight: 700; }
@@ -426,11 +458,32 @@ export async function buildInvoicePdfHtml(filters: InvoiceGeneratorFilters) {
     .notes { margin-top: 18px; font-size: 11px; line-height: 1.55; }
     .notes strong { font-size: 12px; }
     .bank { margin-top: 16px; font-size: 11px; line-height: 1.65; }
+    .bottom { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; page-break-inside: avoid; }
+    .signature { min-width: 240px; margin: 18px 40px 0 0; text-align: center; font-size: 12px; line-height: 1.5; }
+    .signature .sig-company { font-weight: 700; }
+    .signature .sig-img { display: block; height: 90px; width: auto; margin: 6px auto; }
+    .signature .sig-name { font-weight: 700; text-decoration: underline; }
     .footer { margin-top: 20px; text-align: center; font-size: 10px; color: #374151; }
   </style>
 </head>
 <body>
-  <div class="sheet">
+  <table class="page-layout">
+    <thead>
+      <tr>
+        <td>
+          <div class="letterhead">
+            <img class="lh-logo" src="${logo}" alt="Logo" />
+            <div class="lh-right">
+              <img class="lh-contact" src="${contactIcons}" alt="Contact" />
+              <img class="lh-cert" src="${certifications}" alt="Certifications" />
+            </div>
+          </div>
+        </td>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>
     <div class="header">
       <div class="billto">
         <strong>Bill To:</strong>
@@ -451,7 +504,7 @@ export async function buildInvoicePdfHtml(filters: InvoiceGeneratorFilters) {
       <div>${escapeHtml(preview.meta.vesselName || "-")}</div>
     </div>
 
-    <table>
+    <table class="data-table">
       <thead>
         <tr>
           <th>Passenger</th>
@@ -474,6 +527,8 @@ export async function buildInvoicePdfHtml(filters: InvoiceGeneratorFilters) {
       </tbody>
     </table>
 
+    <div class="bottom">
+    <div class="bottom-left">
     <div class="notes">
       <div><strong>This is electronically generated and no signature is required.</strong></div>
       <div>Remark(s):</div>
@@ -487,12 +542,24 @@ export async function buildInvoicePdfHtml(filters: InvoiceGeneratorFilters) {
       <div><strong>Account Number</strong> : 101 001 3657539</div>
       <div><strong>Account Currency</strong> : IDR</div>
     </div>
+    </div>
+
+    <div class="signature">
+      <div class="sig-company">PT SINERGI ARAH UTAMA</div>
+      <img class="sig-img" src="${signature}" alt="Signature" />
+      <div class="sig-name">Fuad Pratama</div>
+      <div>Direktur</div>
+    </div>
+    </div>
 
     <div class="footer">
       PT Sinergi Arah Utama (NPWP #83.889.140.6-013.000)<br/>
       Jl. R.C. Veteran Raya No. 11B | Jakarta Selatan | DKI Jakarta | Indonesia 12330 | 0811132422 | admin@artama.id
     </div>
-  </div>
+        </td>
+      </tr>
+    </tbody>
+  </table>
 </body>
 </html>
 `;
